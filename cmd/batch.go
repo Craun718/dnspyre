@@ -1,3 +1,4 @@
+// Package cmd contains the command-line command definitions.
 package cmd
 
 import (
@@ -57,7 +58,7 @@ func SetupBatchCommand(app *kingpin.Application) {
 		Default("example.com").
 		StringVar(&batch.Domains)
 
-	batchCmd.Action(func(c *kingpin.ParseContext) error {
+	batchCmd.Action(func(_ *kingpin.ParseContext) error {
 		return RunBatchBenchmark(batch)
 	})
 }

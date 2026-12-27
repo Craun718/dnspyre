@@ -65,13 +65,14 @@ func CalculateScore(metrics BenchmarkMetrics) ScoreResult {
 	var latencyScore float64
 	meanMs := float64((metrics.LatencyStats.MeanMs + metrics.LatencyStats.P50Ms) / 2)
 
-	if meanMs < LatencyRangeMin {
+	switch {
+	case meanMs < LatencyRangeMin:
 		// Very low latency gets high score, but not perfect to account for measurement accuracy
 		latencyScore = 95.0
-	} else if meanMs > LatencyRangeMax {
+	case meanMs > LatencyRangeMax:
 		// Very high latency gets 0 points
 		latencyScore = 0
-	} else {
+	default:
 		// Linear scoring between min and max thresholds
 		latencyScore = 100 * (1 - (meanMs-LatencyRangeMin)/(LatencyRangeMax-LatencyRangeMin))
 		latencyScore = math.Max(0, math.Min(100, latencyScore))
@@ -81,7 +82,9 @@ func CalculateScore(metrics BenchmarkMetrics) ScoreResult {
 			stdPenalty := float64(metrics.LatencyStats.StdMs) / meanMs * 5 // Reduced penalty
 			latencyScore = math.Max(0, latencyScore-stdPenalty)
 		}
-	} // Further penalize if P95 latency is very high
+	}
+
+	// Further penalize if P95 latency is very high.
 	if metrics.LatencyStats.P95Ms > int64(LatencyRangeMax) {
 		latencyScore *= 0.7 // Reduce score for instability
 	}

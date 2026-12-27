@@ -10,12 +10,14 @@ import (
 	"github.com/oschwald/geoip2-golang"
 )
 
-// GeoService provides IP geolocation services
+// GeoService provides IP geolocation services.
+//
+//nolint:revive // Keep the public name for API compatibility.
 type GeoService struct {
 	db *geoip2.Reader
 }
 
-// NewGeoService creates a new geo service with embedded GeoIP data
+// NewGeoService creates a new geo service with embedded GeoIP data.
 func NewGeoService() (*GeoService, error) {
 	// Try to load the GeoIP database from common locations
 	dbPaths := []string{
@@ -42,7 +44,7 @@ func NewGeoService() (*GeoService, error) {
 	return &GeoService{db: db}, nil
 }
 
-// CheckGeo analyzes a DNS server address and returns its IP and country code
+// CheckGeo analyzes a DNS server address and returns its IP and country code.
 func (g *GeoService) CheckGeo(server string, preferIPv4 bool) (string, string, error) {
 	if g.db == nil {
 		return "0.0.0.0", "UNKNOWN", fmt.Errorf("GeoIP database not available")
@@ -83,9 +85,10 @@ func (g *GeoService) CheckGeo(server string, preferIPv4 bool) (string, string, e
 			return "0.0.0.0", "PRIVATE", fmt.Errorf("unable to resolve IP address")
 		}
 
-		if len(ips) == 1 {
+		switch {
+		case len(ips) == 1:
 			ip = ips[0]
-		} else if preferIPv4 {
+		case preferIPv4:
 			for _, _ip := range ips {
 				if _ip.To4() != nil {
 					ip = _ip
@@ -95,7 +98,7 @@ func (g *GeoService) CheckGeo(server string, preferIPv4 bool) (string, string, e
 			if ip == nil {
 				ip = ips[0]
 			}
-		} else {
+		default:
 			ip = ips[0]
 		}
 	} else {

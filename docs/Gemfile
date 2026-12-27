@@ -1,9 +1,15 @@
 source 'https://rubygems.org'
 
-gem "jekyll", "~> 4.3.4" # installed by `gem jekyll`
+gem "jekyll", "~> 4.4.1" # installed by `gem jekyll`
 # gem "webrick"        # required when using Ruby >= 3 and Jekyll <= 4.2.2
 
 gem "just-the-docs", "0.10.1" # pinned to the current release
 # gem "just-the-docs"        # always download the latest release
 
-gem "jekyll-relative-links", "0.7.0"
+gem "jekyll-relative-links", "0.8.0"
+
+gem "csv"
+gem "base64"
+gem "logger"
+gem "ffi", ">= 1.17.4"             # 1.17.4+ required for Ruby 4 compatibility
+gem "google-protobuf", ">= 4.34.1" # 4.34.1+ required for Ruby 4 compatibility

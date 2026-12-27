@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -67,16 +68,17 @@ func init() {
 		"For plain DNS (either over UDP or TCP) the format is <IP/host>[:port], if port is not provided then port 53 is used. "+
 		"For DoT the format is <IP/host>[:port], if port is not provided then port 853 is used. "+
 		"For DoH the format is https://<IP/host>[:port][/path] or http://<IP/host>[:port][/path], if port is not provided then either 443 or 80 port is used. If no path is provided, then /dns-query is used. "+
-		"For DoQ the format is quic://<IP/host>[:port], if port is not provided then port 853 is used.").Short('s').Default("127.0.0.1").StringVar(&benchmark.Server)
+		"For DoQ the format is quic://<IP/host>[:port], if port is not provided then port 853 is used. "+
+		"If no server is provided, then the system resolver is used or 127.0.0.1.").Short('s').StringVar(&benchmark.Server)
 
 	benchmarkCmd.Flag("type", "Query type. Repeatable flag. If multiple query types are specified then each query will be duplicated for each type.").
-		Short('t').Default("A").EnumsVar(&benchmark.Types, getSupportedDNSTypes()...)
+		Short('t').Default(dnsbench.DefaultQueryType).EnumsVar(&benchmark.Types, getSupportedDNSTypes()...)
 
 	benchmarkCmd.Flag("number", "How many times the provided queries are repeated. Note that the total number of queries issued = types*number*concurrency*len(queries).").
 		Short('n').PlaceHolder("1").Int64Var(&benchmark.Count)
 
 	benchmarkCmd.Flag("concurrency", "Number of concurrent queries to issue.").
-		Short('c').Default("1").Uint32Var(&benchmark.Concurrency)
+		Short('c').Default(fmt.Sprintf("%d", dnsbench.DefaultConcurrency)).Uint32Var(&benchmark.Concurrency)
 
 	benchmarkCmd.Flag("rate-limit", "Apply a global questions / second rate limit.").
 		Short('l').Default("0").IntVar(&benchmark.Rate)
@@ -91,14 +93,20 @@ func init() {
 		Short('r').Default("true").BoolVar(&benchmark.Recurse)
 
 	pApp.Flag("probability", "Each provided hostname will be used with provided probability. Value 1 and above means that each hostname will be used by each concurrent benchmark goroutine. Useful for randomizing queries across benchmark goroutines.").
-		Default("1").Float64Var(&benchmark.Probability)
+		Default(fmt.Sprintf("%.1f", dnsbench.DefaultProbability)).Float64Var(&benchmark.Probability)
 
 	pApp.Flag("ednsopt", "code[:value], Specify EDNS option with code point code and optionally payload of value as a hexadecimal string. code must be an arbitrary numeric value.").
-		Default("").StringVar(&benchmark.EdnsOpt)
+		StringVar(&benchmark.EdnsOpt)
+
+	pApp.Flag("ecs", "Specify EDNS Client Subnet option in CIDR notation (e.g., '192.0.2.0/24' or '2001:db8::/32'). This is a more user-friendly alternative to --ednsopt for specifying ECS.").
+		StringVar(&benchmark.Ecs)
+
+	pApp.Flag("cookie", "Enable DNS cookies (RFC 7873). When enabled, an 8-byte client cookie is automatically added to each DNS request together with server cookie if available.").
+		BoolVar(&benchmark.Cookie)
 
 	pApp.Flag("dnssec", "Allow DNSSEC (sets DO bit for all DNS requests to 1)").BoolVar(&benchmark.DNSSEC)
 
-	pApp.Flag("edns0", "Configures EDNS0 usage in DNS requests send by benchmark and configures EDNS0 buffer size to the specified value. When 0 is configured, then EDNS0 is not used.").
+	pApp.Flag("edns0", "Configures EDNS0 usage in DNS requests send by benchmark and configures EDNS0 buffer size to the specified value. When no value is provided, 1232 is used. Specifying 0 disables EDNS0.").
 		Default("0").Uint16Var(&benchmark.Edns0)
 
 	pApp.Flag("tcp", "Use TCP for DNS requests.").BoolVar(&benchmark.TCP)
@@ -121,9 +129,10 @@ func init() {
 		Default("true").BoolVar(&benchmark.Rcodes)
 
 	pApp.Flag("min", "Minimum value for timing histogram.").
-		Default((time.Microsecond * 400).String()).DurationVar(&benchmark.HistMin)
+		PlaceHolder("0ms").DurationVar(&benchmark.HistMin)
 
-	pApp.Flag("max", "Maximum value for timing histogram.").DurationVar(&benchmark.HistMax)
+	pApp.Flag("max", "Maximum value for timing histogram.").PlaceHolder(dnsbench.DefaultRequestTimeout.String()).
+		DurationVar(&benchmark.HistMax)
 
 	pApp.Flag("precision", "Significant figure for histogram precision.").
 		Default("1").PlaceHolder("[1-5]").IntVar(&benchmark.HistPre)
@@ -154,10 +163,10 @@ func init() {
 		Default(dnsbench.DefaultPlotFormat).EnumVar(&benchmark.PlotFormat, "svg", "png", "jpg")
 
 	pApp.Flag("doh-method", "HTTP method to use for DoH requests. Supported values: get, post.").
-		Default(dnsbench.PostHTTPMethod).EnumVar(&benchmark.DohMethod, dnsbench.GetHTTPMethod, dnsbench.PostHTTPMethod)
+		PlaceHolder(dnsbench.PostHTTPMethod).EnumVar(&benchmark.DohMethod, dnsbench.GetHTTPMethod, dnsbench.PostHTTPMethod)
 
 	pApp.Flag("doh-protocol", "HTTP protocol to use for DoH requests. Supported values: 1.1, 2 and 3.").
-		Default(dnsbench.HTTP1Proto).EnumVar(&benchmark.DohProtocol, dnsbench.HTTP1Proto, dnsbench.HTTP2Proto, dnsbench.HTTP3Proto)
+		PlaceHolder(dnsbench.HTTP1Proto).EnumVar(&benchmark.DohProtocol, dnsbench.HTTP1Proto, dnsbench.HTTP2Proto, dnsbench.HTTP3Proto)
 
 	pApp.Flag("insecure", "Disables server TLS certificate validation. Applicable for DoT, DoH and DoQ.").
 		BoolVar(&benchmark.Insecure)
@@ -193,13 +202,17 @@ func init() {
 		"is randomized after each request.").Default("0s").StringVar(&benchmark.RequestDelay)
 
 	pApp.Flag("prometheus", "Enables Prometheus metrics endpoint on the specified address. For example :8080 or localhost:8080. The endpoint is available at /metrics path.").
-		PlaceHolder(":8080").StringVar(&benchmark.PrometheusMetricsAddr)
+		PlaceHolder("ADDRESS").StringVar(&benchmark.PrometheusMetricsAddr)
+
+	pApp.Flag("pprof", "Enables Go pprof profiling HTTP endpoint on the specified address. For example :6060 or localhost:6060. The profiling information (heap, goroutine, CPU profiles, etc.) is available at /debug/pprof/ path.").
+		PlaceHolder("ADDRESS").StringVar(&benchmark.PprofAddr)
 
 	benchmarkCmd.Arg("queries", "Queries to issue. It can be a local file referenced using @<file-path>, for example @data/2-domains. "+
 		"It can also be resource accessible using HTTP, like https://raw.githubusercontent.com/Tantalor93/dnspyre/master/data/1000-domains, in that "+
 		"case, the file will be downloaded and saved in-memory. "+
-		"These data sources can be combined, for example \"google.com @data/2-domains https://raw.githubusercontent.com/Tantalor93/dnspyre/master/data/2-domains\"").
-		Required().StringsVar(&benchmark.Queries)
+		"These data sources can be combined, for example \"google.com @data/2-domains https://raw.githubusercontent.com/Tantalor93/dnspyre/master/data/2-domains\". "+
+		"If not provided, the default list of domains will be used.").
+		StringsVar(&benchmark.Queries)
 
 	info, ok := debug.ReadBuildInfo()
 	if ok && len(Version) == 0 {
@@ -210,7 +223,7 @@ func init() {
 // Execute starts main logic of command.
 func Execute() {
 	pApp.Version(Version)
-	parsed := kingpin.MustParse(pApp.Parse(os.Args[1:]))
+	parsed := kingpin.MustParse(pApp.Parse(preprocessArgs(os.Args[1:])))
 
 	// Handle frontend command
 	if parsed == frontendCmd.FullCommand() {
@@ -318,6 +331,28 @@ func getSupportedDNSTypes() []string {
 		keys = append(keys, k)
 	}
 	return keys
+}
+
+// preprocessArgs transforms bare --edns0 (no value) into --edns0=<DefaultEdns0BufferSize>
+// so kingpin can accept the flag without requiring an explicit value.
+func preprocessArgs(args []string) []string {
+	result := make([]string, 0, len(args))
+	for i, arg := range args {
+		if arg == "--edns0" {
+			nextIsValue := i+1 < len(args) && len(args[i+1]) > 0 && args[i+1][0] != '-' && isUint16(args[i+1])
+			if !nextIsValue {
+				result = append(result, fmt.Sprintf("--edns0=%d", dnsbench.DefaultEdns0BufferSize))
+				continue
+			}
+		}
+		result = append(result, arg)
+	}
+	return result
+}
+
+func isUint16(s string) bool {
+	_, err := strconv.ParseUint(s, 10, 16)
+	return err == nil
 }
 
 // generateJSONForHTML creates JSON data suitable for HTML visualization

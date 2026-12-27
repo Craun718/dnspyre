@@ -3,6 +3,7 @@ package dnsbench
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	_ "net/http/pprof" // nolint:gosec // G108: pprof is intentionally exposed when --pprof flag is used
 	"net/url"
 	"os"
 	"regexp"
@@ -52,28 +54,10 @@ const (
 	HTTP2Proto = "2"
 	// HTTP3Proto represents HTTP/3 protocol for DoH.
 	HTTP3Proto = "3"
-
-	// DefaultEdns0BufferSize default EDNS0 buffer size according to the http://www.dnsflagday.net/2020/
-	DefaultEdns0BufferSize = 1232
-
-	// DefaultRequestLogPath is a default path to the file, where the requests will be logged.
-	DefaultRequestLogPath = "requests.log"
-
-	// DefaultPlotFormat is a default format for plots.
-	DefaultPlotFormat = "svg"
-
-	// DefaultRequestTimeout is a default request timeout.
-	DefaultRequestTimeout = 5 * time.Second
-
-	// DefaultConnectTimeout is a default connect timeout.
-	DefaultConnectTimeout = time.Second
-
-	// DefaultReadTimeout is a default read timeout.
-	DefaultReadTimeout = 3 * time.Second
-
-	// DefaultWriteTimeout is a default read timeout.
-	DefaultWriteTimeout = time.Second
 )
+
+//go:embed testdata/default-domains
+var defaultDomains string
 
 // Benchmark is representation of runnable DNS benchmark scenario.
 // based on domains provided in Benchmark.Queries, it will be firing DNS queries until
@@ -131,6 +115,14 @@ type Benchmark struct {
 	// code must be an arbitrary numeric value.
 	EdnsOpt string
 
+	// Ecs specifies EDNS Client Subnet option in CIDR notation (e.g., "192.0.2.0/24" or "2001:db8::/32").
+	// This is a more user-friendly alternative to using EdnsOpt for ECS.
+	Ecs string
+
+	// Cookie enables automatic DNS cookie generation (RFC 7873).
+	// When enabled, an 8-byte client cookie is automatically generated for each DNS request.
+	Cookie bool
+
 	// DNSSEC Allow DNSSEC (sets DO bit for all DNS requests to 1)
 	DNSSEC bool
 
@@ -187,6 +179,8 @@ type Benchmark struct {
 	DohMethod string
 	// DohProtocol controls HTTP protocol version used fo sending DoH requests. Supported values are "1.1", "2" and "3". Default is "1.1".
 	DohProtocol string
+	// DohUserAgent controls User-Agent header used for DoH requests. Default is dnspyre/{version}.
+	DohUserAgent string
 
 	// Insecure disables server TLS certificate validation. Applicable for DoT, DoH and DoQ.
 	Insecure bool
@@ -212,12 +206,19 @@ type Benchmark struct {
 
 	// Writer used for writing benchmark execution logs and results. Default is os.Stdout.
 	Writer io.Writer
+	// ErrWriter used for writing warnings and errors. Default is os.Stderr.
+	ErrWriter io.Writer
 
 	// RequestDelay configures delay between each DNS request. Either constant delay can be configured (e.g. 2s) or randomized delay can be configured (e.g. 1s-2s).
 	RequestDelay string
 
 	// PrometheusMetricsAddr configures address for Prometheus metrics endpoint.
 	PrometheusMetricsAddr string
+
+	// PprofAddr configures address for Go pprof HTTP endpoint. When set, an HTTP server exposing
+	// Go profiling information (heap, goroutine, CPU profiles, etc.) is started at the specified address.
+	// The profiles are available under /debug/pprof/ path.
+	PprofAddr string
 
 	// internal variable so we do not have to parse the address with each request.
 	useDoH            bool
@@ -233,9 +234,38 @@ func (b *Benchmark) init() error {
 	if b.Writer == nil {
 		b.Writer = os.Stdout
 	}
-
+	if b.ErrWriter == nil {
+		b.ErrWriter = os.Stderr
+	}
 	if len(b.Server) == 0 {
-		return errors.New("server for benchmarking must not be empty")
+		b.Server = DefaultNameServer()
+	}
+	if len(b.Queries) == 0 {
+		b.Queries = strings.Split(strings.TrimSpace(defaultDomains), "\n")
+	}
+	if b.Probability == 0 {
+		b.Probability = DefaultProbability
+	}
+	if b.Concurrency == 0 {
+		b.Concurrency = DefaultConcurrency
+	}
+	if b.WriteTimeout == 0 {
+		b.WriteTimeout = DefaultWriteTimeout
+	}
+	if b.ReadTimeout == 0 {
+		b.ReadTimeout = DefaultReadTimeout
+	}
+	if b.ConnectTimeout == 0 {
+		b.ConnectTimeout = DefaultConnectTimeout
+	}
+	if b.RequestTimeout == 0 {
+		b.RequestTimeout = DefaultRequestTimeout
+	}
+	if len(b.Types) == 0 {
+		b.Types = []string{DefaultQueryType}
+	}
+	if len(b.DohUserAgent) == 0 {
+		b.DohUserAgent = defaultDoHUserAgent()
 	}
 
 	b.useDoH, _ = isHTTPUrl(b.Server)
@@ -257,7 +287,7 @@ func (b *Benchmark) init() error {
 	b.addPortIfMissing()
 
 	if b.Count == 0 && b.Duration == 0 {
-		b.Count = 1
+		b.Count = DefaultCount
 	}
 
 	if b.Duration > 0 && b.Count > 0 {
@@ -266,6 +296,9 @@ func (b *Benchmark) init() error {
 
 	if b.HistMax == 0 {
 		b.HistMax = b.RequestTimeout
+	}
+	if b.HistPre == 0 {
+		b.HistPre = DefaultHistPrecision
 	}
 
 	if b.Edns0 != 0 && (b.Edns0 < 512 || b.Edns0 > 4096) {
@@ -281,9 +314,19 @@ func (b *Benchmark) init() error {
 		if err != nil {
 			return errors.New("--ednsopt is not in correct format, data is not hexadecimal string")
 		}
-		_, err = strconv.ParseUint(split[0], 10, 16)
+		code, err := strconv.ParseUint(split[0], 10, 16)
 		if err != nil {
 			return errors.New("--ednsopt is not in correct format, code is not a decimal number")
+		}
+		// Check if ednsopt is trying to use ECS code (8) when --ecs is also specified
+		if len(b.Ecs) != 0 && code == 8 {
+			return errors.New("--ednsopt with code 8 (ECS) cannot be used together with --ecs flag, use only --ecs")
+		}
+	}
+
+	if len(b.Ecs) != 0 {
+		if _, err := parseECS(b.Ecs); err != nil {
+			return fmt.Errorf("--ecs is not in correct format: %w", err)
 		}
 	}
 
@@ -294,6 +337,8 @@ func (b *Benchmark) init() error {
 	if err := b.parseRequestDelay(); err != nil {
 		return err
 	}
+
+	b.writeUnsupportedOptionWarnings()
 
 	return nil
 }
@@ -324,7 +369,20 @@ func (b *Benchmark) Run(ctx context.Context) ([]*ResultStats, error) {
 		defer server.Shutdown(ctx)
 		go func() {
 			if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-				printutils.ErrFprintf(b.Writer, "Failed to start Prometheus metrics server at %s: %v\n", b.PrometheusMetricsAddr, err)
+				printutils.ErrFprintf(b.ErrWriter, "Failed to start Prometheus metrics server at %s: %v\n", b.PrometheusMetricsAddr, err)
+			}
+		}()
+	}
+
+	if len(b.PprofAddr) != 0 {
+		// nolint:gosec
+		pprofServer := http.Server{
+			Addr: b.PprofAddr,
+		}
+		defer pprofServer.Shutdown(ctx)
+		go func() {
+			if err := pprofServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				printutils.ErrFprintf(b.Writer, "Failed to start pprof server at %s: %v\n", b.PprofAddr, err)
 			}
 		}()
 	}
@@ -375,7 +433,7 @@ func (b *Benchmark) Run(ctx context.Context) ([]*ResultStats, error) {
 	var bar *progressbar.ProgressBar
 	var incrementBar bool
 	if repetitions := b.Count * int64(b.Concurrency) * int64(len(b.Types)) * int64(len(questions)); !b.Silent && b.ProgressBar && repetitions >= 100 {
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(b.ErrWriter)
 		if b.Probability < 1.0 {
 			// show spinner when Benchmark.Probability is less than 1.0, because the actual number of repetitions is not known
 			repetitions = -1
@@ -384,7 +442,7 @@ func (b *Benchmark) Run(ctx context.Context) ([]*ResultStats, error) {
 		incrementBar = true
 	}
 	if !b.Silent && b.ProgressBar && b.Duration >= 10*time.Second {
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(b.ErrWriter)
 		bar = progressbar.Default(int64(b.Duration.Seconds()), "Progress:")
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -425,6 +483,15 @@ func (b *Benchmark) Run(ctx context.Context) ([]*ResultStats, error) {
 
 			query := queryFactory()
 
+			// Generate client cookie once for this worker (RFC 7873)
+			cookie := make([]byte, 8)
+
+			if _, err := rando.Read(cookie); err != nil {
+				// If random generation fails, use zero cookie
+				cookie = make([]byte, 8)
+			}
+			cookieHex := hex.EncodeToString(cookie)
+
 			for i := int64(0); i < b.Count || b.Duration != 0; i++ {
 				for _, q := range questions {
 					for _, qt := range qTypes {
@@ -445,34 +512,7 @@ func (b *Benchmark) Run(ctx context.Context) ([]*ResultStats, error) {
 							}
 						}
 
-						req := dns.Msg{}
-						req.RecursionDesired = b.Recurse
-
-						req.Question = make([]dns.Question, 1)
-						question := dns.Question{Name: q, Qtype: qt, Qclass: dns.ClassINET}
-						req.Question[0] = question
-
-						if b.useQuic {
-							req.Id = 0
-						} else {
-							// nolint:gosec
-							req.Id = uint16(rand.Intn(1 << 16))
-						}
-
-						if b.Edns0 > 0 {
-							req.SetEdns0(b.Edns0, false)
-						}
-						if ednsOpt := b.EdnsOpt; len(ednsOpt) > 0 {
-							addEdnsOpt(&req, ednsOpt)
-						}
-						if b.DNSSEC {
-							edns0 := req.IsEdns0()
-							if edns0 == nil {
-								req.SetEdns0(DefaultEdns0BufferSize, false)
-								edns0 = req.IsEdns0()
-							}
-							edns0.SetDo(true)
-						}
+						req := b.createReqMsg(q, qt, cookieHex, rando)
 
 						start := time.Now()
 
@@ -484,6 +524,18 @@ func (b *Benchmark) Run(ctx context.Context) ([]*ResultStats, error) {
 							return
 						}
 						dur := time.Since(start)
+						if dur <= 0 {
+							dur = time.Nanosecond
+						}
+
+						// Extract server cookie from response if DNS cookies are enabled
+						if b.Cookie && resp != nil {
+							respCookie := extractCookieFromResponse(resp)
+							if len(respCookie) > 0 {
+								cookieHex = respCookie
+							}
+						}
+
 						if b.RequestLogEnabled {
 							logRequest(workerID, req, resp, err, dur)
 						}
@@ -507,6 +559,44 @@ func (b *Benchmark) Run(ctx context.Context) ([]*ResultStats, error) {
 	}
 
 	return stats, nil
+}
+
+func (b *Benchmark) createReqMsg(domain string, qtype uint16, cookie string, rando *rand.Rand) dns.Msg {
+	req := dns.Msg{}
+	req.RecursionDesired = b.Recurse
+
+	req.Question = make([]dns.Question, 1)
+	question := dns.Question{Name: domain, Qtype: qtype, Qclass: dns.ClassINET}
+	req.Question[0] = question
+
+	if b.useQuic {
+		req.Id = 0
+	} else {
+		// nolint:gosec
+		req.Id = uint16(rando.Intn(1 << 16))
+	}
+
+	if b.Edns0 > 0 {
+		req.SetEdns0(b.Edns0, false)
+	}
+	if ednsOpt := b.EdnsOpt; len(ednsOpt) > 0 {
+		addEdnsOpt(&req, ednsOpt)
+	}
+	if ecs := b.Ecs; len(ecs) > 0 {
+		addECS(&req, ecs)
+	}
+	if b.Cookie {
+		addCookie(&req, cookie)
+	}
+	if b.DNSSEC {
+		edns0 := req.IsEdns0()
+		if edns0 == nil {
+			req.SetEdns0(DefaultEdns0BufferSize, false)
+			edns0 = req.IsEdns0()
+		}
+		edns0.SetDo(true)
+	}
+	return req
 }
 
 func (b *Benchmark) measureProm(req dns.Msg, resp *dns.Msg, time time.Duration, err error) {
@@ -602,6 +692,86 @@ func addEdnsOpt(m *dns.Msg, ednsOpt string) {
 	o.Option = append(o.Option, &dns.EDNS0_LOCAL{Code: uint16(code), Data: data})
 }
 
+// parseECS parses CIDR notation (e.g., "192.0.2.0/24" or "2001:db8::/32") and returns an EDNS0_SUBNET option.
+func parseECS(cidr string) (*dns.EDNS0_SUBNET, error) {
+	ip, ipnet, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid CIDR notation: %w", err)
+	}
+
+	subnet := &dns.EDNS0_SUBNET{
+		Code:        dns.EDNS0SUBNET,
+		SourceScope: 0,
+	}
+
+	// Determine if IPv4 or IPv6
+	if ip.To4() != nil {
+		subnet.Family = 1 // IPv4
+		subnet.Address = ip.To4()
+	} else {
+		subnet.Family = 2 // IPv6
+		subnet.Address = ip.To16()
+	}
+
+	// Get the netmask size
+	ones, _ := ipnet.Mask.Size()
+	//nolint:gosec // G115: Mask size for IP (max 128) always fits in uint8
+	subnet.SourceNetmask = uint8(ones)
+
+	return subnet, nil
+}
+
+// addECS adds an EDNS Client Subnet option to the DNS message.
+func addECS(m *dns.Msg, ecs string) {
+	subnet, err := parseECS(ecs)
+	if err != nil {
+		panic(err)
+	}
+
+	o := m.IsEdns0()
+	if o == nil {
+		m.SetEdns0(DefaultEdns0BufferSize, false)
+		o = m.IsEdns0()
+	}
+	o.Option = append(o.Option, subnet)
+}
+
+// addCookie adds a DNS cookie EDNS option to the DNS message.
+// Uses the provided cookie (hex-encoded).
+func addCookie(m *dns.Msg, cookieHex string) {
+	o := m.IsEdns0()
+	if o == nil {
+		m.SetEdns0(DefaultEdns0BufferSize, false)
+		o = m.IsEdns0()
+	}
+
+	cookieOpt := &dns.EDNS0_COOKIE{
+		Code:   dns.EDNS0COOKIE,
+		Cookie: cookieHex,
+	}
+	o.Option = append(o.Option, cookieOpt)
+}
+
+// extractCookieFromResponse extracts the cookie from a DNS response.
+// Returns the server cookie string, or empty string if not found.
+func extractCookieFromResponse(resp *dns.Msg) string {
+	if resp == nil {
+		return ""
+	}
+
+	opt := resp.IsEdns0()
+	if opt == nil {
+		return ""
+	}
+
+	for _, option := range opt.Option {
+		if cookie, ok := option.(*dns.EDNS0_COOKIE); ok {
+			return cookie.Cookie
+		}
+	}
+	return ""
+}
+
 func (b *Benchmark) addPortIfMissing() {
 	if b.useDoH {
 		// both HTTPS and HTTP are using default ports 443 and 80 if no other port is specified
@@ -637,22 +807,37 @@ func (b *Benchmark) prepareQuestions() ([]string, error) {
 	var questions []string
 	for _, q := range b.Queries {
 		if ok, _ := isHTTPUrl(q); ok {
-			resp, err := client.Get(q)
+			lines, err := downloadURL(q)
 			if err != nil {
-				return nil, fmt.Errorf("failed to download file '%s' with error '%v'", q, err)
+				return nil, err
 			}
-			if resp.StatusCode < 200 || resp.StatusCode > 299 {
-				return nil, fmt.Errorf("failed to download file '%s' with status '%s'", q, resp.Status)
-			}
-			scanner := bufio.NewScanner(resp.Body)
-			for scanner.Scan() {
-				questions = append(questions, dns.Fqdn(scanner.Text()))
-			}
+			questions = append(questions, lines...)
 		} else {
 			questions = append(questions, dns.Fqdn(q))
 		}
 	}
 	return questions, nil
+}
+
+func downloadURL(url string) ([]string, error) {
+	resp, err := client.Get(url)
+	if err != nil {
+		return nil, fmt.Errorf("failed to download file '%s' with error '%v'", url, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("failed to download file '%s' with status '%s'", url, resp.Status)
+	}
+	var lines []string
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		lines = append(lines, dns.Fqdn(scanner.Text()))
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read file '%s' with error '%v'", url, err)
+	}
+	return lines, nil
 }
 
 func checkLimit(ctx context.Context, limiter ratelimit.Limiter) error {
@@ -667,6 +852,51 @@ func checkLimit(ctx context.Context, limiter ratelimit.Limiter) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+func (b *Benchmark) unsupportedOptionWarnings() []string {
+	warnings := make([]string, 0)
+
+	if b.useDoH {
+		if b.TCP {
+			warnings = append(warnings, "--tcp is ignored when using DoH server")
+		}
+		if b.DOT {
+			warnings = append(warnings, "--dot is ignored when using DoH server")
+		}
+		if b.QperConn > 0 {
+			warnings = append(warnings, "--query-per-conn is ignored when using DoH server")
+		}
+	}
+
+	if b.useQuic {
+		if b.TCP {
+			warnings = append(warnings, "--tcp is ignored when using DoQ server")
+		}
+		if b.DOT {
+			warnings = append(warnings, "--dot is ignored when using DoQ server")
+		}
+		if b.QperConn > 0 {
+			warnings = append(warnings, "--query-per-conn is ignored when using DoQ server")
+		}
+	}
+
+	if !b.useDoH {
+		if b.DohMethod != "" {
+			warnings = append(warnings, "--doh-method is ignored unless DoH server is used")
+		}
+		if b.DohProtocol != "" {
+			warnings = append(warnings, "--doh-protocol is ignored unless DoH server is used")
+		}
+	}
+
+	return warnings
+}
+
+func (b *Benchmark) writeUnsupportedOptionWarnings() {
+	for _, warning := range b.unsupportedOptionWarnings() {
+		printutils.ErrFprintf(b.ErrWriter, "Warning: %s\n", warning)
 	}
 }
 

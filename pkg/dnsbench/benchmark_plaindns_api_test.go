@@ -65,20 +65,14 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run() {
 
 			buf := bytes.Buffer{}
 			bench := dnsbench.Benchmark{
-				Queries:        []string{"example.org"},
-				Types:          []string{"A", "AAAA"},
-				Server:         s.Addr,
-				TCP:            tt.args.protocol == dnsbench.TCPTransport,
-				Concurrency:    2,
-				Count:          1,
-				Probability:    1,
-				WriteTimeout:   1 * time.Second,
-				ReadTimeout:    3 * time.Second,
-				ConnectTimeout: 1 * time.Second,
-				RequestTimeout: 5 * time.Second,
-				Rcodes:         true,
-				Recurse:        true,
-				Writer:         &buf,
+				Queries:     []string{"example.org"},
+				Types:       []string{"A", "AAAA"},
+				Server:      s.Addr,
+				TCP:         tt.args.protocol == dnsbench.TCPTransport,
+				Concurrency: 2,
+				Rcodes:      true,
+				Recurse:     true,
+				Writer:      &buf,
 			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -108,20 +102,14 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_dnssec() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		DNSSEC:         true,
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		DNSSEC:      true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -155,20 +143,14 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_edns0() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		Edns0:          1024,
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Edns0:       1024,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -213,21 +195,15 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_edns0_ednsopt() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		Edns0:          1024,
-		EdnsOpt:        strconv.Itoa(int(testOpt)) + ":" + testHexOptData,
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Edns0:       1024,
+		EdnsOpt:     strconv.Itoa(int(testOpt)) + ":" + testHexOptData,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -238,10 +214,30 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_edns0_ednsopt() {
 	assertResult(suite.T(), rs)
 }
 
-func (suite *PlainDNSTestSuite) TestBenchmark_Run_probability() {
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_ecs() {
+	testCIDR := "192.0.2.0/24"
+
 	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		opt := r.IsEdns0()
+		if suite.NotNil(opt) {
+			expectedECS := false
+			for _, v := range opt.Option {
+				if v.Option() == dns.EDNS0SUBNET {
+					if subnetOpt, ok := v.(*dns.EDNS0_SUBNET); ok {
+						suite.Equal(uint16(1), subnetOpt.Family) // IPv4
+						suite.Equal(uint8(24), subnetOpt.SourceNetmask)
+						suite.Equal(uint8(0), subnetOpt.SourceScope)
+						suite.Equal("192.0.2.0", subnetOpt.Address.String())
+						expectedECS = true
+					}
+				}
+			}
+			suite.True(expectedECS, "ECS option should be present in the request")
+		}
+
 		ret := new(dns.Msg)
 		ret.SetReply(r)
+		ret.SetEdns0(dnsbench.DefaultEdns0BufferSize, false)
 		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
 
 		// wait some time to actually have some observable duration
@@ -252,19 +248,14 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_probability() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    0,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Ecs:         testCIDR,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -272,9 +263,248 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_probability() {
 	rs, err := bench.Run(ctx)
 
 	suite.Require().NoError(err, "expected no error from benchmark run")
-	suite.Require().Len(rs, 2, "expected results from two workers")
-	suite.Zero(rs[0].Counters.Total, "Run(ctx) total counter")
-	suite.Zero(rs[1].Counters.Total, "Run(ctx) total counter")
+	assertResult(suite.T(), rs)
+}
+
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_ecs_ipv6() {
+	testCIDR := "2001:db8::/32"
+
+	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		opt := r.IsEdns0()
+		if suite.NotNil(opt) {
+			expectedECS := false
+			for _, v := range opt.Option {
+				if v.Option() == dns.EDNS0SUBNET {
+					if subnetOpt, ok := v.(*dns.EDNS0_SUBNET); ok {
+						suite.Equal(uint16(2), subnetOpt.Family) // IPv6
+						suite.Equal(uint8(32), subnetOpt.SourceNetmask)
+						suite.Equal(uint8(0), subnetOpt.SourceScope)
+						suite.Equal("2001:db8::", subnetOpt.Address.String())
+						expectedECS = true
+					}
+				}
+			}
+			suite.True(expectedECS, "ECS option should be present in the request")
+		}
+
+		ret := new(dns.Msg)
+		ret.SetReply(r)
+		ret.SetEdns0(dnsbench.DefaultEdns0BufferSize, false)
+		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
+
+		// wait some time to actually have some observable duration
+		time.Sleep(time.Millisecond * 500)
+
+		w.WriteMsg(ret)
+	})
+	defer s.Close()
+
+	bench := dnsbench.Benchmark{
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Ecs:         testCIDR,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rs, err := bench.Run(ctx)
+
+	suite.Require().NoError(err, "expected no error from benchmark run")
+	assertResult(suite.T(), rs)
+}
+
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_ecs_and_ednsopt() {
+	testCIDR := "192.0.2.0/24"
+	testOpt := uint16(65518)
+	testOptData := "test"
+	testHexOptData := hex.EncodeToString([]byte(testOptData))
+
+	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		opt := r.IsEdns0()
+		if suite.NotNil(opt) {
+			expectedECS := false
+			expectedCustomOpt := false
+
+			for _, v := range opt.Option {
+				if v.Option() == dns.EDNS0SUBNET {
+					if subnetOpt, ok := v.(*dns.EDNS0_SUBNET); ok {
+						suite.Equal(uint16(1), subnetOpt.Family) // IPv4
+						suite.Equal(uint8(24), subnetOpt.SourceNetmask)
+						suite.Equal("192.0.2.0", subnetOpt.Address.String())
+						expectedECS = true
+					}
+				}
+				if v.Option() == testOpt {
+					if localOpt, ok := v.(*dns.EDNS0_LOCAL); ok {
+						suite.Equal(testOptData, string(localOpt.Data))
+						expectedCustomOpt = true
+					}
+				}
+			}
+
+			suite.True(expectedECS, "ECS option should be present in the request")
+			suite.True(expectedCustomOpt, "Custom EDNS option should be present in the request")
+		}
+
+		ret := new(dns.Msg)
+		ret.SetReply(r)
+		ret.SetEdns0(dnsbench.DefaultEdns0BufferSize, false)
+		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
+
+		// wait some time to actually have some observable duration
+		time.Sleep(time.Millisecond * 500)
+
+		w.WriteMsg(ret)
+	})
+	defer s.Close()
+
+	bench := dnsbench.Benchmark{
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Ecs:         testCIDR,
+		EdnsOpt:     strconv.Itoa(int(testOpt)) + ":" + testHexOptData,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rs, err := bench.Run(ctx)
+
+	suite.Require().NoError(err, "expected no error from benchmark run")
+	assertResult(suite.T(), rs)
+}
+
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_cookie() {
+	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		opt := r.IsEdns0()
+		if suite.NotNil(opt) {
+			expectedCookie := false
+			for _, v := range opt.Option {
+				if v.Option() == dns.EDNS0COOKIE {
+					if cookieOpt, ok := v.(*dns.EDNS0_COOKIE); ok {
+						// Verify cookie is present and has correct length (16 hex chars = 8 bytes)
+						suite.Len(cookieOpt.Cookie, 16, "Cookie should be 16 hex characters (8 bytes)")
+						expectedCookie = true
+					}
+				}
+			}
+			suite.True(expectedCookie, "Cookie option should be present in the request")
+		}
+
+		ret := new(dns.Msg)
+		ret.SetReply(r)
+		ret.SetEdns0(dnsbench.DefaultEdns0BufferSize, false)
+		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
+
+		// wait some time to actually have some observable duration
+		time.Sleep(time.Millisecond * 500)
+
+		w.WriteMsg(ret)
+	})
+	defer s.Close()
+
+	bench := dnsbench.Benchmark{
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Cookie:      true,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rs, err := bench.Run(ctx)
+
+	suite.Require().NoError(err, "expected no error from benchmark run")
+	assertResult(suite.T(), rs)
+}
+
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_cookie_with_server_response() {
+	requestCount := 0
+	serverCookieHex := "0123456789abcdef0123456789abcdef" // 16 bytes = 32 hex chars
+
+	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		requestCount++
+		opt := r.IsEdns0()
+		if suite.NotNil(opt) {
+			for _, v := range opt.Option {
+				if v.Option() == dns.EDNS0COOKIE {
+					if cookieOpt, ok := v.(*dns.EDNS0_COOKIE); ok {
+						if requestCount == 1 {
+							// First request should only have client cookie (16 hex chars)
+							suite.Len(cookieOpt.Cookie, 16, "First request should have only client cookie")
+						} else {
+							// Subsequent requests should have both client and server cookie
+							suite.Greater(len(cookieOpt.Cookie), 16, "Subsequent requests should have client + server cookie")
+							// Verify server cookie is present (last 32 hex chars should match what we sent)
+							if len(cookieOpt.Cookie) > 16 {
+								receivedServerCookie := cookieOpt.Cookie[16:]
+								suite.Equal(serverCookieHex, receivedServerCookie, "Server cookie should be included in subsequent requests")
+							}
+						}
+					}
+				}
+			}
+		}
+
+		ret := new(dns.Msg)
+		ret.SetReply(r)
+		ret.SetEdns0(dnsbench.DefaultEdns0BufferSize, false)
+		retEdns := ret.IsEdns0()
+
+		// Add server cookie to the response
+		// Copy client cookie from request and append server cookie
+		if opt != nil {
+			for _, v := range opt.Option {
+				if cookieOpt, ok := v.(*dns.EDNS0_COOKIE); ok {
+					// Extract client cookie (first 16 hex chars)
+					clientCookie := cookieOpt.Cookie[:16]
+					// Create response with client cookie + server cookie
+					responseCookie := &dns.EDNS0_COOKIE{
+						Code:   dns.EDNS0COOKIE,
+						Cookie: clientCookie + serverCookieHex,
+					}
+					retEdns.Option = append(retEdns.Option, responseCookie)
+					break
+				}
+			}
+		}
+
+		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
+		time.Sleep(time.Millisecond * 100)
+		w.WriteMsg(ret)
+	})
+	defer s.Close()
+
+	bench := dnsbench.Benchmark{
+		Queries: []string{"example.org"},
+		Server:  s.Addr,
+		TCP:     false,
+		Count:   3, // Make 3 requests to test server cookie reuse
+		Rcodes:  true,
+		Recurse: true,
+		Cookie:  true,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rs, err := bench.Run(ctx)
+
+	suite.Require().NoError(err, "expected no error from benchmark run")
+	suite.Require().Len(rs, 1, "Should have 1 result stat for 1 concurrent worker")
+	suite.Equal(3, requestCount, "Should have made 3 requests")
 }
 
 func (suite *PlainDNSTestSuite) TestBenchmark_Run_download_external_datasource_using_http() {
@@ -299,19 +529,13 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_download_external_datasource_u
 	defer ts.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{ts.URL},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries:     []string{ts.URL},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -329,19 +553,13 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_download_external_datasource_u
 	ts.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{ts.URL},
-		Types:          []string{"A", "AAAA"},
-		Server:         "8.8.8.8",
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries:     []string{ts.URL},
+		Types:       []string{"A", "AAAA"},
+		Server:      "8.8.8.8",
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -358,19 +576,13 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_download_external_datasource_u
 	defer ts.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{ts.URL},
-		Types:          []string{"A", "AAAA"},
-		Server:         "8.8.8.8",
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries:     []string{ts.URL},
+		Types:       []string{"A", "AAAA"},
+		Server:      "8.8.8.8",
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -390,18 +602,11 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_duration() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A"},
-		Server:         s.Addr,
-		Concurrency:    1,
-		Duration:       2 * time.Second,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries:  []string{"example.org"},
+		Server:   s.Addr,
+		Duration: 2 * time.Second,
+		Rcodes:   true,
+		Recurse:  true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -414,20 +619,13 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_duration() {
 
 func (suite *PlainDNSTestSuite) TestBenchmark_Run_duration_and_count_specified_at_once() {
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A"},
-		Server:         "8.8.8.8",
-		TCP:            false,
-		Count:          1,
-		Duration:       time.Second,
-		Concurrency:    1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries:  []string{"example.org"},
+		Server:   "8.8.8.8",
+		TCP:      false,
+		Duration: time.Second,
+		Count:    1,
+		Rcodes:   true,
+		Recurse:  true,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -450,18 +648,11 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_default_count() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries: []string{"example.org"},
+		Server:  s.Addr,
+		TCP:     false,
+		Rcodes:  true,
+		Recurse: true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -489,21 +680,15 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_global_ratelimit() {
 
 	buf := bytes.Buffer{}
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Duration:       5 * time.Second,
-		Rate:           1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		Writer:         &buf,
+		Queries:     []string{"example.org"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Duration:    5 * time.Second,
+		Rate:        1,
+		Rcodes:      true,
+		Recurse:     true,
+		Writer:      &buf,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -537,17 +722,11 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_worker_ratelimit() {
 	buf := bytes.Buffer{}
 	bench := dnsbench.Benchmark{
 		Queries:         []string{"example.org"},
-		Types:           []string{"A"},
 		Server:          s.Addr,
 		TCP:             false,
 		Concurrency:     2,
 		Duration:        5 * time.Second,
 		RateLimitWorker: 1,
-		Probability:     1,
-		WriteTimeout:    1 * time.Second,
-		ReadTimeout:     3 * time.Second,
-		ConnectTimeout:  1 * time.Second,
-		RequestTimeout:  5 * time.Second,
 		Rcodes:          true,
 		Recurse:         true,
 		Writer:          &buf,
@@ -586,18 +765,12 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_global_ratelimit_precendence()
 	buf := bytes.Buffer{}
 	bench := dnsbench.Benchmark{
 		Queries:         []string{"example.org"},
-		Types:           []string{"A"},
 		Server:          s.Addr,
 		TCP:             false,
 		Concurrency:     2,
 		Duration:        5 * time.Second,
 		RateLimitWorker: 2,
 		Rate:            1,
-		Probability:     1,
-		WriteTimeout:    1 * time.Second,
-		ReadTimeout:     3 * time.Second,
-		ConnectTimeout:  1 * time.Second,
-		RequestTimeout:  5 * time.Second,
 		Rcodes:          true,
 		Recurse:         true,
 		Writer:          &buf,
@@ -631,8 +804,6 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_error() {
 		Server:         s.Addr,
 		TCP:            false,
 		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
 		WriteTimeout:   100 * time.Millisecond,
 		ReadTimeout:    300 * time.Millisecond,
 		ConnectTimeout: 100 * time.Millisecond,
@@ -669,19 +840,13 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_truncated() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      s.Addr,
+		TCP:         false,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -697,7 +862,7 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Run_truncated() {
 	suite.EqualValues(2, rs[1].Counters.Truncated, "there should be truncated messages")
 }
 
-func (suite *PlainDNSTestSuite) TestBenchmark_Requestlog() {
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_requestlog() {
 	requestLogPath := suite.T().TempDir() + "/requests.log"
 
 	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
@@ -719,12 +884,6 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Requestlog() {
 		Server:            s.Addr,
 		TCP:               false,
 		Concurrency:       2,
-		Count:             1,
-		Probability:       1,
-		WriteTimeout:      1 * time.Second,
-		ReadTimeout:       3 * time.Second,
-		ConnectTimeout:    1 * time.Second,
-		RequestTimeout:    5 * time.Second,
 		Rcodes:            true,
 		Recurse:           true,
 		Writer:            &buf,
@@ -741,11 +900,12 @@ func (suite *PlainDNSTestSuite) TestBenchmark_Requestlog() {
 
 	requestLogFile, err := os.Open(requestLogPath)
 	suite.Require().NoError(err)
+	defer requestLogFile.Close()
 
 	assertRequestLogStructure(suite.T(), requestLogFile)
 }
 
-func (suite *PlainDNSTestSuite) TestBenchmark_ConstantRequestDelay() {
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_constantRequestDelay() {
 	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
 		ret := new(dns.Msg)
 		ret.SetReply(r)
@@ -756,21 +916,15 @@ func (suite *PlainDNSTestSuite) TestBenchmark_ConstantRequestDelay() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		DNSSEC:         true,
-		RequestDelay:   "1s",
+		Queries:      []string{"example.org"},
+		Types:        []string{"A", "AAAA"},
+		Server:       s.Addr,
+		TCP:          false,
+		Concurrency:  2,
+		Rcodes:       true,
+		Recurse:      true,
+		DNSSEC:       true,
+		RequestDelay: "1s",
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -785,7 +939,7 @@ func (suite *PlainDNSTestSuite) TestBenchmark_ConstantRequestDelay() {
 	suite.InDelta(2*time.Second, benchDuration, float64(100*time.Millisecond))
 }
 
-func (suite *PlainDNSTestSuite) TestBenchmark_RandomRequestDelay() {
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_randomRequestDelay() {
 	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
 		ret := new(dns.Msg)
 		ret.SetReply(r)
@@ -796,21 +950,15 @@ func (suite *PlainDNSTestSuite) TestBenchmark_RandomRequestDelay() {
 	defer s.Close()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         s.Addr,
-		TCP:            false,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		DNSSEC:         true,
-		RequestDelay:   "1s-2s",
+		Queries:      []string{"example.org"},
+		Types:        []string{"A", "AAAA"},
+		Server:       s.Addr,
+		TCP:          false,
+		Concurrency:  2,
+		Rcodes:       true,
+		Recurse:      true,
+		DNSSEC:       true,
+		RequestDelay: "1s-2s",
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -823,4 +971,87 @@ func (suite *PlainDNSTestSuite) TestBenchmark_RandomRequestDelay() {
 	suite.Require().NoError(err, "expected no error from benchmark run")
 	assertResult(suite.T(), rs)
 	suite.InDelta(4*time.Second, benchDuration, float64(2*time.Second))
+}
+
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_defaults() {
+	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		ret := new(dns.Msg)
+		ret.SetReply(r)
+		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
+
+		w.WriteMsg(ret)
+	})
+	defer s.Close()
+
+	bench := dnsbench.Benchmark{
+		Server:  s.Addr,
+		Rcodes:  true,
+		Recurse: true,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	rs, err := bench.Run(ctx)
+
+	suite.Require().NoError(err, "expected no error from benchmark run")
+	suite.Len(rs, 1)
+	suite.EqualValues(10, rs[0].Counters.Total)
+	suite.EqualValues(10, rs[0].Codes[dns.RcodeSuccess])
+	suite.EqualValues(10, rs[0].Qtypes["A"])
+}
+
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_probability() {
+	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		ret := new(dns.Msg)
+		ret.SetReply(r)
+		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
+
+		w.WriteMsg(ret)
+	})
+	defer s.Close()
+
+	bench := dnsbench.Benchmark{
+		Server:         s.Addr,
+		Queries:        []string{"example.org"},
+		Count:          10,
+		Probability:    0.5,
+		RequestTimeout: 5 * time.Second,
+		Rcodes:         true,
+		Recurse:        true,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	rs, err := bench.Run(ctx)
+
+	suite.Require().NoError(err, "expected no error from benchmark run")
+	suite.Len(rs, 1)
+	suite.GreaterOrEqual(rs[0].Counters.Total, int64(1), "There should atleast be 1 request")
+	suite.Less(rs[0].Counters.Total, int64(10), "There should be less than 10 requests")
+}
+
+func (suite *PlainDNSTestSuite) TestBenchmark_Run_cancellation() {
+	s := NewServer(dnsbench.UDPTransport, nil, func(w dns.ResponseWriter, r *dns.Msg) {
+		ret := new(dns.Msg)
+		ret.SetReply(r)
+		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
+		w.WriteMsg(ret)
+	})
+	defer s.Close()
+
+	bench := dnsbench.Benchmark{
+		Queries: []string{"example.org"},
+		Server:  s.Addr,
+		Rcodes:  true,
+		Recurse: true,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	cancel() // cancel immediately to test cancellation behavior
+	rs, err := bench.Run(ctx)
+
+	suite.Require().NoError(err, "expected no error from benchmark run")
+	suite.Zero(rs[0].Counters.Total, "there should be no executions due to immediate cancellation")
 }

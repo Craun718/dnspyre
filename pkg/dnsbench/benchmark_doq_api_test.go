@@ -29,7 +29,7 @@ func TestDoQTestSuite(t *testing.T) {
 }
 
 func (suite *DoQTestSuite) TestBenchmark_Run() {
-	server := newDoQServer(func(_ quic.Connection, r *dns.Msg) *dns.Msg {
+	server := newDoQServer(func(_ *quic.Conn, r *dns.Msg) *dns.Msg {
 		ret := new(dns.Msg)
 		ret.SetReply(r)
 		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
@@ -43,21 +43,15 @@ func (suite *DoQTestSuite) TestBenchmark_Run() {
 
 	buf := bytes.Buffer{}
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         "quic://" + server.addr,
-		TCP:            true,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		Insecure:       true,
-		Writer:         &buf,
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      "quic://" + server.addr,
+		TCP:         true,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Insecure:    true,
+		Writer:      &buf,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -91,7 +85,7 @@ func (suite *DoQTestSuite) TestBenchmark_Run_separate_connections() {
 			mutex := sync.Mutex{}
 			remoteAddrs := make(map[string]int)
 
-			server := newDoQServer(func(c quic.Connection, r *dns.Msg) *dns.Msg {
+			server := newDoQServer(func(c *quic.Conn, r *dns.Msg) *dns.Msg {
 				mutex.Lock()
 				remoteAddrs[c.RemoteAddr().String()]++
 				mutex.Unlock()
@@ -107,16 +101,10 @@ func (suite *DoQTestSuite) TestBenchmark_Run_separate_connections() {
 			buf := bytes.Buffer{}
 			bench := dnsbench.Benchmark{
 				Queries:                   []string{"example.org"},
-				Types:                     []string{"A"},
 				Server:                    "quic://" + server.addr,
 				TCP:                       true,
 				Concurrency:               5,
 				Count:                     2,
-				Probability:               1,
-				WriteTimeout:              1 * time.Second,
-				ReadTimeout:               3 * time.Second,
-				ConnectTimeout:            1 * time.Second,
-				RequestTimeout:            5 * time.Second,
 				Rcodes:                    true,
 				Recurse:                   true,
 				DohMethod:                 dnsbench.PostHTTPMethod,
@@ -129,22 +117,22 @@ func (suite *DoQTestSuite) TestBenchmark_Run_separate_connections() {
 			defer cancel()
 			rs, err := bench.Run(ctx)
 
-			// stop right away to mitigate race detector failures
-			server.stop()
-
 			suite.Require().NoError(err, "expected no error from benchmark run")
 			suite.Require().Len(rs, 5)
 			for _, v := range rs {
 				suite.Empty(v.Errors)
 			}
+			mutex.Lock()
 			suite.Len(remoteAddrs, tt.wantNumberOfConnections)
+			mutex.Unlock()
+
 			suite.Equal(fmt.Sprintf("Using 1 hostnames\nBenchmarking %s via quic with 5 concurrent requests \n", server.addr), buf.String())
 		})
 	}
 }
 
 func (suite *DoQTestSuite) TestBenchmark_Run_truncated() {
-	server := newDoQServer(func(_ quic.Connection, r *dns.Msg) *dns.Msg {
+	server := newDoQServer(func(_ *quic.Conn, r *dns.Msg) *dns.Msg {
 		ret := new(dns.Msg)
 		ret.SetReply(r)
 		ret.Answer = append(ret.Answer, A("example.org. IN A 127.0.0.1"))
@@ -158,20 +146,14 @@ func (suite *DoQTestSuite) TestBenchmark_Run_truncated() {
 	defer server.stop()
 
 	bench := dnsbench.Benchmark{
-		Queries:        []string{"example.org"},
-		Types:          []string{"A", "AAAA"},
-		Server:         "quic://" + server.addr,
-		TCP:            true,
-		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
-		WriteTimeout:   1 * time.Second,
-		ReadTimeout:    3 * time.Second,
-		ConnectTimeout: 1 * time.Second,
-		RequestTimeout: 5 * time.Second,
-		Rcodes:         true,
-		Recurse:        true,
-		Insecure:       true,
+		Queries:     []string{"example.org"},
+		Types:       []string{"A", "AAAA"},
+		Server:      "quic://" + server.addr,
+		TCP:         true,
+		Concurrency: 2,
+		Rcodes:      true,
+		Recurse:     true,
+		Insecure:    true,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -188,7 +170,7 @@ func (suite *DoQTestSuite) TestBenchmark_Run_truncated() {
 }
 
 func (suite *DoQTestSuite) TestBenchmark_Run_error() {
-	server := newDoQServer(func(_ quic.Connection, _ *dns.Msg) *dns.Msg {
+	server := newDoQServer(func(_ *quic.Conn, _ *dns.Msg) *dns.Msg {
 		return nil
 	})
 	server.start()
@@ -200,8 +182,6 @@ func (suite *DoQTestSuite) TestBenchmark_Run_error() {
 		Server:         "quic://" + server.addr,
 		TCP:            true,
 		Concurrency:    2,
-		Count:          1,
-		Probability:    1,
 		WriteTimeout:   100 * time.Millisecond,
 		ReadTimeout:    300 * time.Millisecond,
 		ConnectTimeout: 100 * time.Millisecond,
@@ -224,7 +204,7 @@ func (suite *DoQTestSuite) TestBenchmark_Run_error() {
 	suite.EqualValues(2, rs[1].Counters.IOError, "there should be errors")
 }
 
-type doqHandler func(conn quic.Connection, req *dns.Msg) *dns.Msg
+type doqHandler func(conn *quic.Conn, req *dns.Msg) *dns.Msg
 
 // doqServer is a DoQ test DNS server.
 type doqServer struct {

@@ -27,6 +27,7 @@ type reportParameters struct {
 	authenticatedDomains      map[string]struct{}
 	benchmarkDuration         time.Duration
 	dohResponseStatusesTotals map[int]int64
+	edeCodes                  map[uint16]int64
 	geocode                   string // 添加地区信息字段
 }
 
@@ -36,7 +37,14 @@ type reportPrinter interface {
 
 // PrintReport prints formatted benchmark result to stdout, exports graphs and generates CSV output if configured.
 // If there is a fatal error while printing report, an error is returned.
-func PrintReport(b *dnsbench.Benchmark, stats []*dnsbench.ResultStats, benchStart time.Time, benchDuration time.Duration, geocode string) error {
+func PrintReport(b *dnsbench.Benchmark, stats []*dnsbench.ResultStats, benchStart time.Time, benchDuration time.Duration, geocodes ...string) error {
+	if b.ErrWriter == nil {
+		b.ErrWriter = os.Stderr
+	}
+	geocode := ""
+	if len(geocodes) > 0 {
+		geocode = geocodes[0]
+	}
 	totals := Merge(b, stats)
 
 	top3errs := make(map[string]int)
@@ -58,6 +66,9 @@ func PrintReport(b *dnsbench.Benchmark, stats []*dnsbench.ResultStats, benchStar
 	}
 
 	if len(b.PlotDir) != 0 {
+		if len(b.PlotFormat) == 0 {
+			b.PlotFormat = dnsbench.DefaultPlotFormat
+		}
 		if err := directoryExists(b.PlotDir); err != nil {
 			return fmt.Errorf("unable to plot results: %w", err)
 		}
@@ -67,12 +78,24 @@ func PrintReport(b *dnsbench.Benchmark, stats []*dnsbench.ResultStats, benchStar
 		if err := os.Mkdir(dir, os.ModePerm); err != nil {
 			return fmt.Errorf("unable to plot results: %w", err)
 		}
-		plotHistogramLatency(fileName(b, dir, "latency-histogram"), totals.Timings)
-		plotBoxPlotLatency(fileName(b, dir, "latency-boxplot"), b.Server, totals.Timings)
-		plotResponses(fileName(b, dir, "responses-barchart"), totals.Codes)
-		plotLineThroughput(fileName(b, dir, "throughput-lineplot"), benchStart, totals.Timings)
-		plotLineLatencies(fileName(b, dir, "latency-lineplot"), benchStart, totals.Timings)
-		plotErrorRate(fileName(b, dir, "errorrate-lineplot"), benchStart, totals.Errors)
+		if err := plotHistogramLatency(fileName(b, dir, "latency-histogram"), totals.Timings); err != nil {
+			fmt.Fprintln(b.ErrWriter, err)
+		}
+		if err := plotBoxPlotLatency(fileName(b, dir, "latency-boxplot"), b.Server, totals.Timings); err != nil {
+			fmt.Fprintln(b.ErrWriter, err)
+		}
+		if err := plotResponses(fileName(b, dir, "responses-barchart"), totals.Codes); err != nil {
+			fmt.Fprintln(b.ErrWriter, err)
+		}
+		if err := plotLineThroughput(fileName(b, dir, "throughput-lineplot"), benchStart, totals.Timings); err != nil {
+			fmt.Fprintln(b.ErrWriter, err)
+		}
+		if err := plotLineLatencies(fileName(b, dir, "latency-lineplot"), benchStart, totals.Timings); err != nil {
+			fmt.Fprintln(b.ErrWriter, err)
+		}
+		if err := plotErrorRate(fileName(b, dir, "errorrate-lineplot"), benchStart, totals.Errors); err != nil {
+			fmt.Fprintln(b.ErrWriter, err)
+		}
 	}
 
 	var csv *os.File
@@ -110,6 +133,7 @@ func PrintReport(b *dnsbench.Benchmark, stats []*dnsbench.ResultStats, benchStar
 		authenticatedDomains:      totals.AuthenticatedDomains,
 		benchmarkDuration:         benchDuration,
 		dohResponseStatusesTotals: totals.DoHStatusCodes,
+		edeCodes:                  totals.EDECodes,
 		geocode:                   geocode, // 添加地区信息
 	}
 	return printer(b).print(params)
@@ -138,7 +162,7 @@ func printer(b *dnsbench.Benchmark) reportPrinter {
 }
 
 func fileName(b *dnsbench.Benchmark, dir, name string) string {
-	return dir + "/" + name + "." + b.PlotFormat
+	return filepath.Join(dir, name+"."+b.PlotFormat)
 }
 
 func writeBars(f *os.File, bars []hdrhistogram.Bar) {

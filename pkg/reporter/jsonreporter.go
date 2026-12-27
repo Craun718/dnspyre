@@ -44,6 +44,7 @@ type jsonResult struct {
 	LatencyDistribution        []histogramPoint     `json:"latencyDistribution,omitempty"`
 	TotalDNSSECSecuredDomains  *int                 `json:"totalDNSSECSecuredDomains,omitempty"`
 	DohHTTPResponseStatusCodes map[int]int64        `json:"dohHTTPResponseStatusCodes,omitempty"`
+	ExtendedDNSErrors          map[uint16]int64     `json:"extendedDNSErrors,omitempty"`
 	Geocode                    string               `json:"geocode,omitempty"`
 	IP                         string               `json:"ip,omitempty"`
 	Score                      *scoring.ScoreResult `json:"score,omitempty"`
@@ -134,6 +135,7 @@ func (s *jsonReporter) buildSingleResult(params reportParameters) jsonResult {
 		},
 		LatencyDistribution:        res,
 		DohHTTPResponseStatusCodes: params.dohResponseStatusesTotals,
+		ExtendedDNSErrors:          params.edeCodes,
 		Geocode:                    params.geocode,
 	}
 

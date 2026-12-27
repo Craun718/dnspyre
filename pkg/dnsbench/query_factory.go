@@ -85,7 +85,7 @@ func dohQuery(b *Benchmark) queryFunc {
 	switch b.DohProtocol {
 	case HTTP3Proto:
 		// nolint:gosec
-		tr = &http3.RoundTripper{TLSClientConfig: &tls.Config{InsecureSkipVerify: b.Insecure}}
+		tr = &http3.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: b.Insecure}}
 	case HTTP2Proto:
 		// nolint:gosec
 		tr = &http2.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: b.Insecure}}
@@ -96,7 +96,7 @@ func dohQuery(b *Benchmark) queryFunc {
 		tr = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: b.Insecure}}
 	}
 	c := http.Client{Transport: tr, Timeout: b.ReadTimeout}
-	dohClient := doh.NewClient(b.Server, doh.WithHTTPClient(&c))
+	dohClient := doh.NewClient(b.Server, doh.WithHTTPClient(&c), doh.WithUserAgent(b.DohUserAgent))
 
 	switch b.DohMethod {
 	case PostHTTPMethod:

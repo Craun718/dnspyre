@@ -6,11 +6,16 @@ nav_order: 1
 
 # Installation
 
-You can install *dnspyre* using [Homebrew](https://brew.sh) package manager
+You can install *dnspyre* using [Homebrew](https://brew.sh) package manager, see [Homebrew Formula](https://formulae.brew.sh/formula/dnspyre)
 
 ```
-brew tap tantalor93/dnspyre
 brew install dnspyre
+```
+
+or using project's [tap](https://github.com/Tantalor93/homebrew-dnspyre), which also correctly installs completions and manpages
+
+```
+brew install tantalor93/dnspyre/dnspyre
 ```
 
 Also you can use standard [Go tooling](https://pkg.go.dev/cmd/go#hdr-Compile_and_install_packages_and_dependencies) to install *dnspyre*

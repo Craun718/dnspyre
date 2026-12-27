@@ -1,6 +1,12 @@
 # dnspyre
 
+[![Release](https://img.shields.io/github/release/Tantalor93/dnspyre/all.svg)](https://github.com/Tantalor93/dnspyre/releases)
+[![Go version](https://img.shields.io/github/go-mod/go-version/Tantalor93/dnspyre)](https://github.com/Tantalor93/dnspyre/blob/master/go.mod#L3)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 一个高性能的DNS基准测试工具，支持多种DNS协议和可视化分析。
+
+更多安装、使用示例和参数说明，请参阅 [项目文档](https://tantalor93.github.io/dnspyre/)。
 
 ## 功能特性
 

@@ -63,7 +63,7 @@ func SetupBatchCommand(app *kingpin.Application) {
 	})
 }
 
-// RunBatchBenchmark executes batch benchmarking on multiple servers
+// RunBatchBenchmark executes batch benchmarking on multiple servers.
 func RunBatchBenchmark(batch BatchBenchmark) error {
 	fmt.Printf("Starting batch benchmark for %d servers...\n", len(batch.Servers))
 
@@ -71,7 +71,7 @@ func RunBatchBenchmark(batch BatchBenchmark) error {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	// Create a semaphore to limit concurrent workers
+	// Create a semaphore to limit concurrent workers.
 	semaphore := make(chan struct{}, batch.Workers)
 
 	for _, server := range batch.Servers {
@@ -100,13 +100,13 @@ func RunBatchBenchmark(batch BatchBenchmark) error {
 
 	wg.Wait()
 
-	// Write results to file
+	// Write results to file.
 	return writeResultsToFile(results, batch.Output)
 }
 
-// runSingleServerBenchmark runs dnspyre for a single server and returns the result
+// runSingleServerBenchmark runs dnspyre for a single server and returns the result.
 func runSingleServerBenchmark(server string, batch BatchBenchmark) (map[string]interface{}, error) {
-	// Build dnspyre command
+	// Build dnspyre command.
 	args := []string{
 		"benchmark",
 		"--json",
@@ -115,27 +115,27 @@ func runSingleServerBenchmark(server string, batch BatchBenchmark) (map[string]i
 		"--concurrency", fmt.Sprintf("%d", batch.Concurrency),
 	}
 
-	// Add domains
+	// Add domains.
 	domains := strings.Split(batch.Domains, ",")
 	args = append(args, domains...)
 
-	// Execute command
+	// Execute command.
 	cmd := exec.Command("./dnspyre", args...)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to run dnspyre for server %s: %v", server, err)
 	}
 
-	// Parse JSON result
+	// Parse JSON result.
 	var result map[string]interface{}
 	if err := json.Unmarshal(output, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse JSON result for server %s: %v", server, err)
 	}
 
-	// Add geocode information
+	// Add geocode information.
 	result["geocode"] = getServerGeocode(server)
 
-	// Calculate score if not present
+	// Calculate score if not present.
 	if _, exists := result["score"]; !exists {
 		if score := calculateScoreFromResult(result); score != nil {
 			result["score"] = score
@@ -145,9 +145,9 @@ func runSingleServerBenchmark(server string, batch BatchBenchmark) (map[string]i
 	return result, nil
 }
 
-// calculateScoreFromResult calculates performance score from benchmark result
+// calculateScoreFromResult calculates performance score from benchmark result.
 func calculateScoreFromResult(result map[string]interface{}) *scoring.ScoreResult {
-	// Extract metrics from result
+	// Extract metrics from result.
 	totalRequests, ok1 := result["totalRequests"].(float64)
 	totalSuccess, ok2 := result["totalSuccessResponses"].(float64)
 	totalError, ok3 := result["totalErrorResponses"].(float64)
@@ -158,7 +158,7 @@ func calculateScoreFromResult(result map[string]interface{}) *scoring.ScoreResul
 		return nil
 	}
 
-	// Extract latency stats
+	// Extract latency stats.
 	latencyStats, ok := result["latencyStats"].(map[string]interface{})
 	if !ok {
 		return nil
@@ -173,7 +173,7 @@ func calculateScoreFromResult(result map[string]interface{}) *scoring.ScoreResul
 		return nil
 	}
 
-	// Create metrics structure
+	// Create metrics structure.
 	metrics := scoring.BenchmarkMetrics{
 		TotalRequests:         int64(totalRequests),
 		TotalSuccessResponses: int64(totalSuccess),
@@ -188,14 +188,14 @@ func calculateScoreFromResult(result map[string]interface{}) *scoring.ScoreResul
 		},
 	}
 
-	// Calculate score
+	// Calculate score.
 	scoreResult := scoring.CalculateScore(metrics)
 	return &scoreResult
 }
 
-// writeResultsToFile writes the batch results to a JSON file
+// writeResultsToFile writes the batch results to a JSON file.
 func writeResultsToFile(results BatchResult, outputPath string) error {
-	// Ensure the output file has .json extension
+	// Ensure the output file has .json extension.
 	if !strings.HasSuffix(outputPath, ".json") {
 		outputPath += ".json"
 	}

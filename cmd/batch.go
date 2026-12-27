@@ -14,7 +14,7 @@ import (
 	"github.com/tantalor93/dnspyre/v3/pkg/scoring"
 )
 
-// BatchBenchmark represents a batch benchmark configuration
+// BatchBenchmark represents a batch benchmark configuration.
 type BatchBenchmark struct {
 	Servers     []string
 	Output      string
@@ -24,10 +24,10 @@ type BatchBenchmark struct {
 	Domains     string
 }
 
-// BatchResult represents the final result containing all server results
+// BatchResult represents the final result containing all server results.
 type BatchResult map[string]interface{}
 
-// SetupBatchCommand sets up the batch testing command
+// SetupBatchCommand sets up the batch testing command.
 func SetupBatchCommand(app *kingpin.Application) {
 	batchCmd := app.Command("batch", "Run DNS benchmark on multiple servers")
 

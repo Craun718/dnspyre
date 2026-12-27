@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// ScoreResult represents the scoring breakdown for a DNS server
+// ScoreResult represents the scoring breakdown for a DNS server.
 type ScoreResult struct {
 	Total       float64 `json:"total"`
 	SuccessRate float64 `json:"successRate"`

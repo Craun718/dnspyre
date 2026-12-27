@@ -125,7 +125,7 @@ func (g *GeoService) CheckGeo(server string, preferIPv4 bool) (string, string, e
 	return ip.String(), geoCode, err
 }
 
-// checkIPGeo queries the GeoIP database for country information
+// checkIPGeo queries the GeoIP database for country information.
 func (g *GeoService) checkIPGeo(ip net.IP) (string, error) {
 	if g.db == nil {
 		return "UNKNOWN", fmt.Errorf("GeoIP database not available")
@@ -141,7 +141,7 @@ func (g *GeoService) checkIPGeo(ip net.IP) (string, error) {
 	return record.Country.IsoCode, nil
 }
 
-// Close closes the GeoIP database
+// Close closes the GeoIP database.
 func (g *GeoService) Close() error {
 	if g.db != nil {
 		return g.db.Close()

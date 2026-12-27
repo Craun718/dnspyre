@@ -34,10 +34,10 @@ var (
 var (
 	pApp = kingpin.New("dnspyre", "A high QPS DNS benchmark.").Author(author)
 
-	// Main benchmark command (default)
+	// Main benchmark command (default).
 	benchmarkCmd = pApp.Command("benchmark", "Run DNS benchmark").Default()
 
-	// Frontend command
+	// Frontend command.
 	frontendCmd  = pApp.Command("frontend", "Start web frontend for DNS benchmark result analysis")
 	frontendPort = frontendCmd.Flag("port", "Port to run the frontend server on").
 			Short('p').Default("8080").String()
@@ -225,7 +225,7 @@ func Execute() {
 	pApp.Version(Version)
 	parsed := kingpin.MustParse(pApp.Parse(preprocessArgs(os.Args[1:])))
 
-	// Handle frontend command
+	// Handle frontend command.
 	if parsed == frontendCmd.FullCommand() {
 		config := FrontendConfig{
 			Port:        *frontendPort,
@@ -243,7 +243,7 @@ func Execute() {
 
 	// Handle benchmark command (default behavior)
 
-	// Check if batch JSON is requested
+	// Check if batch JSON is requested.
 	if len(benchmark.BatchJSON) > 0 {
 		if err := runBatchBenchmark(benchmark.BatchJSON); err != nil {
 			printutils.ErrFprintf(os.Stderr, "Batch benchmark error: %s\n", err.Error())
@@ -260,7 +260,7 @@ func Execute() {
 	go func() {
 		_, ok := <-sigsInt
 		if !ok {
-			// standard exit based on channel close
+			// Standard exit based on channel close.
 			return
 		}
 		cancel()
@@ -287,7 +287,7 @@ func Execute() {
 		os.Exit(1)
 	}
 
-	// Handle HTML output if specified
+	// Handle HTML output if specified.
 	if benchmark.HTML != "" {
 		stats := reporter.Merge(&benchmark, res)
 		jsonData, err := generateJSONForHTML(&stats, &benchmark, end.Sub(start))
@@ -333,7 +333,7 @@ func getSupportedDNSTypes() []string {
 	return keys
 }
 
-// preprocessArgs transforms bare --edns0 (no value) into --edns0=<DefaultEdns0BufferSize>
+// preprocessArgs transforms bare --edns0 (no value) into --edns0=<DefaultEdns0BufferSize>.
 // so kingpin can accept the flag without requiring an explicit value.
 func preprocessArgs(args []string) []string {
 	result := make([]string, 0, len(args))
@@ -355,9 +355,9 @@ func isUint16(s string) bool {
 	return err == nil
 }
 
-// generateJSONForHTML creates JSON data suitable for HTML visualization
+// generateJSONForHTML creates JSON data suitable for HTML visualization.
 func generateJSONForHTML(stats *reporter.BenchmarkResultStats, b *dnsbench.Benchmark, benchDuration time.Duration) (string, error) {
-	// Create a structure similar to jsonResult but with access to internal data
+	// Create a structure similar to jsonResult but with access to internal data.
 	codeTotalsMapped := make(map[string]int64)
 	if b.Rcodes {
 		for rcode, total := range stats.Codes {
@@ -365,7 +365,7 @@ func generateJSONForHTML(stats *reporter.BenchmarkResultStats, b *dnsbench.Bench
 		}
 	}
 
-	// Create histogram points
+	// Create histogram points.
 	var histogramPoints []map[string]interface{}
 	if b.HistDisplay {
 		res := make([]map[string]interface{}, 0)
@@ -380,7 +380,7 @@ func generateJSONForHTML(stats *reporter.BenchmarkResultStats, b *dnsbench.Bench
 		histogramPoints = res
 	}
 
-	// Calculate performance score
+	// Calculate performance score.
 	metrics := scoring.BenchmarkMetrics{
 		TotalRequests:         stats.Counters.Total,
 		TotalSuccessResponses: stats.Counters.Success,
@@ -431,7 +431,7 @@ func generateJSONForHTML(stats *reporter.BenchmarkResultStats, b *dnsbench.Bench
 		serverResult["totalDNSSECSecuredDomains"] = &totalDNSSECSecuredDomains
 	}
 
-	// Wrap in multi-server format
+	// Wrap in multi-server format.
 	result := map[string]interface{}{
 		benchmark.Server: serverResult,
 	}
@@ -446,33 +446,33 @@ func generateJSONForHTML(stats *reporter.BenchmarkResultStats, b *dnsbench.Bench
 	return buf.String(), nil
 }
 
-// extractIPFromServer extracts IP address from server string
+// extractIPFromServer extracts IP address from server string.
 func extractIPFromServer(server string) string {
-	// Simple extraction - if it's an IP address, return it
-	// If it's a hostname with protocol, try to extract the hostname part
-	// This is a basic implementation that could be enhanced
+	// Simple extraction - if it's an IP address, return it.
+	// If it's a hostname with protocol, try to extract the hostname part.
+	// This is a basic implementation that could be enhanced.
 	if server == "" {
 		return ""
 	}
 
-	// Handle DoH URLs
+	// Handle DoH URLs.
 	if len(server) > 8 && server[:8] == "https://" {
 		return server[8:] // Return everything after https://
 	}
-	// Handle DoT URLs
+	// Handle DoT URLs.
 	if len(server) > 6 && server[:6] == "tls://" {
 		return server[6:] // Return everything after tls://
 	}
-	// Handle DoQ URLs
+	// Handle DoQ URLs.
 	if len(server) > 7 && server[:7] == "quic://" {
 		return server[7:] // Return everything after quic://
 	}
 
-	// For plain DNS (IP:port or just IP), return as is
+	// For plain DNS (IP:port or just IP), return as is.
 	return server
 }
 
-// OutputHTML creates a standalone HTML file with benchmark results
+// OutputHTML creates a standalone HTML file with benchmark results.
 func OutputHTML(outputPath string, resultString string) error {
 	htmlFilePath := outputPath
 	if !strings.HasSuffix(htmlFilePath, ".html") {
@@ -485,7 +485,7 @@ func OutputHTML(outputPath string, resultString string) error {
 	}
 	defer htmlFile.Close()
 
-	// Create a single server report HTML template
+	// Create a single server report HTML template.
 	singleServerTemplate := `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -625,13 +625,13 @@ func OutputHTML(outputPath string, resultString string) error {
     <script>
         const data = __JSON_DATA_PLACEHOLDER__;
         
-        // Update metric cards
+        // Update metric cards.
         document.getElementById('totalScore').textContent = data.score.total.toFixed(1);
         document.getElementById('avgLatency').textContent = data.latencyStats.meanMs;
         document.getElementById('successRate').textContent = ((data.totalSuccessResponses / data.totalRequests) * 100).toFixed(2);
         document.getElementById('qpsValue').textContent = data.queriesPerSecond.toFixed(1);
 
-        // Create score breakdown chart
+        // Create score breakdown chart.
         const scoreCtx = document.getElementById('scoreChart').getContext('2d');
         new Chart(scoreCtx, {
             type: 'radar',
@@ -663,7 +663,7 @@ func OutputHTML(outputPath string, resultString string) error {
             }
         });
 
-        // Create latency distribution chart if data is available
+        // Create latency distribution chart if data is available.
         if (data.latencyDistribution && data.latencyDistribution.length > 0) {
             const latencyCtx = document.getElementById('latencyChart').getContext('2d');
             const latencyLabels = data.latencyDistribution.map(item => item.latencyMs + 'ms');
@@ -708,7 +708,7 @@ func OutputHTML(outputPath string, resultString string) error {
             });
         }
 
-        // Populate details table
+        // Populate details table.
         const detailsTableBody = document.getElementById('detailsTableBody');
         const details = [
             ['总请求数', data.totalRequests, '测试期间发送的总DNS查询数'],
@@ -743,9 +743,9 @@ func OutputHTML(outputPath string, resultString string) error {
 	return nil
 }
 
-// getServerGeocode returns the geocode for a DNS server based on IP address
+// getServerGeocode returns the geocode for a DNS server based on IP address.
 func getServerGeocode(server string) string {
-	// Try to use geo service first
+	// Try to use geo service first.
 	geoService, err := geo.NewGeoService()
 	if err == nil && geoService != nil {
 		defer geoService.Close()
@@ -755,18 +755,18 @@ func getServerGeocode(server string) string {
 		}
 	}
 
-	// Fallback for unknown locations
+	// Fallback for unknown locations.
 	return "XX"
 }
 
-// runBatchBenchmark runs benchmark on multiple servers and generates batch JSON output
+// runBatchBenchmark runs benchmark on multiple servers and generates batch JSON output.
 func runBatchBenchmark(serverList string) error {
 	servers := strings.Split(serverList, ",")
 	if len(servers) == 0 {
 		return fmt.Errorf("no servers provided for batch benchmark")
 	}
 
-	// Output progress to stderr instead of stdout to avoid polluting JSON
+	// Output progress to stderr instead of stdout to avoid polluting JSON.
 	fmt.Fprintf(os.Stderr, "Starting batch benchmark for %d servers...\n", len(servers))
 
 	batchResults := make(map[string]interface{})
@@ -779,13 +779,13 @@ func runBatchBenchmark(serverList string) error {
 
 		fmt.Fprintf(os.Stderr, "Testing server: %s\n", server)
 
-		// Create a copy of the global benchmark config for this server
+		// Create a copy of the global benchmark config for this server.
 		serverBenchmark := benchmark
 		serverBenchmark.Server = server
 		serverBenchmark.JSON = true   // Force JSON output
 		serverBenchmark.Silent = true // Suppress normal output
 
-		// Run benchmark for this server
+		// Run benchmark for this server.
 		ctx := context.Background()
 		start := time.Now()
 		res, err := serverBenchmark.Run(ctx)
@@ -796,25 +796,25 @@ func runBatchBenchmark(serverList string) error {
 			continue
 		}
 
-		// Generate JSON result for this server
+		// Generate JSON result for this server.
 		jsonData, err := generateJSONForServer(&serverBenchmark, res, start, end.Sub(start), server)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error generating JSON for server %s: %v\n", server, err)
 			continue
 		}
 
-		// Parse the JSON - now it's already in multi-server format
+		// Parse the JSON - now it's already in multi-server format.
 		var multiServerResult map[string]interface{}
 		if err := json.Unmarshal(jsonData, &multiServerResult); err != nil {
 			fmt.Fprintf(os.Stderr, "Error parsing JSON for server %s: %v\n", server, err)
 			continue
 		}
 
-		// Extract the server result from the multi-server format
+		// Extract the server result from the multi-server format.
 		if serverResult, exists := multiServerResult[server]; exists {
 			batchResults[server] = serverResult
 		} else {
-			// Fallback: take the first (and should be only) result
+			// Fallback: take the first (and should be only) result.
 			for _, result := range multiServerResult {
 				batchResults[server] = result
 				break
@@ -823,7 +823,7 @@ func runBatchBenchmark(serverList string) error {
 		fmt.Fprintf(os.Stderr, "Completed testing server: %s\n", server)
 	}
 
-	// Output batch results as JSON to stdout
+	// Output batch results as JSON to stdout.
 	batchJSON, err := json.MarshalIndent(batchResults, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal batch results: %v", err)
@@ -833,9 +833,9 @@ func runBatchBenchmark(serverList string) error {
 	return nil
 }
 
-// generateJSONForServer generates JSON output for a single server benchmark result
+// generateJSONForServer generates JSON output for a single server benchmark result.
 func generateJSONForServer(bench *dnsbench.Benchmark, res []*dnsbench.ResultStats, start time.Time, duration time.Duration, server string) ([]byte, error) {
-	// Use a buffer to capture the JSON output
+	// Use a buffer to capture the JSON output.
 	var buf bytes.Buffer
 	originalWriter := bench.Writer
 	originalSilent := bench.Silent
@@ -843,7 +843,7 @@ func generateJSONForServer(bench *dnsbench.Benchmark, res []*dnsbench.ResultStat
 	bench.Writer = &buf
 	bench.Silent = false // Ensure output is generated even in batch mode
 
-	// Generate the report which will write JSON to our buffer
+	// Generate the report which will write JSON to our buffer.
 	geocode := getServerGeocode(server)
 	if err := reporter.PrintReport(bench, res, start, duration, geocode); err != nil {
 		bench.Writer = originalWriter // Restore original writer

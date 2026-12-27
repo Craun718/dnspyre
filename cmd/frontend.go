@@ -13,7 +13,7 @@ import (
 	"github.com/skratchdot/open-golang/open"
 )
 
-// FrontendConfig holds configuration for the frontend server
+// FrontendConfig holds configuration for the frontend server.
 type FrontendConfig struct {
 	Port        string
 	Host        string
@@ -22,14 +22,14 @@ type FrontendConfig struct {
 	PreloadFile string
 }
 
-// StartFrontendServer starts the web frontend server
+// StartFrontendServer starts the web frontend server.
 func StartFrontendServer(config FrontendConfig) error {
 	fs := GetFrontendFileSystem()
 	if fs == nil {
 		return fmt.Errorf("frontend filesystem not available")
 	}
 
-	// Load preload data if specified
+	// Load preload data if specified.
 	var preloadData string
 	if config.PreloadFile != "" {
 		data, err := os.ReadFile(config.PreloadFile)
@@ -42,11 +42,11 @@ func StartFrontendServer(config FrontendConfig) error {
 
 	mux := http.NewServeMux()
 
-	// Serve static files
+	// Serve static files.
 	fileServer := http.FileServer(fs)
 	mux.Handle("/", fileServer)
 
-	// API endpoint for getting preloaded data
+	// API endpoint for getting preloaded data.
 	mux.HandleFunc("/api/preload", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Content-Type", "application/json")
@@ -63,7 +63,7 @@ func StartFrontendServer(config FrontendConfig) error {
 		}
 	})
 
-	// API endpoint for uploading benchmark results
+	// API endpoint for uploading benchmark results.
 	mux.HandleFunc("/api/upload", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -78,12 +78,12 @@ func StartFrontendServer(config FrontendConfig) error {
 			return
 		}
 
-		// Handle file upload logic here
+		// Handle file upload logic here.
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status": "ok"}`))
 	})
 
-	// API endpoint for batch DNS server testing
+	// API endpoint for batch DNS server testing.
 	mux.HandleFunc("/api/batch-test", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -98,12 +98,12 @@ func StartFrontendServer(config FrontendConfig) error {
 			return
 		}
 
-		// TODO: Implement batch testing logic
+		// TODO: Implement batch testing logic.
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status": "batch test started", "message": "Batch testing feature coming soon"}`))
 	})
 
-	// API endpoint for comparing results
+	// API endpoint for comparing results.
 	mux.HandleFunc("/api/compare", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -118,12 +118,12 @@ func StartFrontendServer(config FrontendConfig) error {
 			return
 		}
 
-		// TODO: Implement results comparison logic
+		// TODO: Implement results comparison logic.
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status": "comparison ready", "message": "Results comparison feature coming soon"}`))
 	})
 
-	// API endpoint for getting server rankings
+	// API endpoint for getting server rankings.
 	mux.HandleFunc("/api/rankings", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
@@ -138,7 +138,7 @@ func StartFrontendServer(config FrontendConfig) error {
 			return
 		}
 
-		// TODO: Implement server rankings logic
+		// TODO: Implement server rankings logic.
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status": "ok", "rankings": [], "message": "Server rankings feature coming soon"}`))
 	})
@@ -150,14 +150,14 @@ func StartFrontendServer(config FrontendConfig) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	// Handle graceful shutdown
+	// Handle graceful shutdown.
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
 		log.Printf("Starting dnspyre web frontend on http://%s", addr)
 		if config.OpenBrowser {
-			// Wait a moment for server to start, then open browser
+			// Wait a moment for server to start, then open browser.
 			time.AfterFunc(time.Second, func() {
 				url := fmt.Sprintf("http://%s", addr)
 				if err := open.Run(url); err != nil {
@@ -171,7 +171,7 @@ func StartFrontendServer(config FrontendConfig) error {
 		}
 	}()
 
-	// Wait for shutdown signal
+	// Wait for shutdown signal.
 	<-sigChan
 	log.Println("Shutting down frontend server...")
 

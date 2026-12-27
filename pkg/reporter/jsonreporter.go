@@ -50,22 +50,22 @@ type jsonResult struct {
 	Score                      *scoring.ScoreResult `json:"score,omitempty"`
 }
 
-// multiServerResult wraps single server results in the format expected by frontend
+// multiServerResult wraps single server results in the format expected by frontend.
 type multiServerResult map[string]jsonResult
 
 func (s *jsonReporter) print(params reportParameters) error {
 	result := s.buildSingleResult(params)
 
-	// Calculate score
+	// Calculate score.
 	score := s.calculateScore(params)
 	if score != nil {
 		result.Score = score
 	}
 
-	// Extract IP from server address if possible
+	// Extract IP from server address if possible.
 	result.IP = extractIPFromServer(params.benchmark.Server)
 
-	// Wrap single server result in multi-server format expected by frontend
+	// Wrap single server result in multi-server format expected by frontend.
 	multiResult := multiServerResult{
 		params.benchmark.Server: result,
 	}
@@ -148,7 +148,7 @@ func (s *jsonReporter) buildSingleResult(params reportParameters) jsonResult {
 }
 
 func (s *jsonReporter) calculateScore(params reportParameters) *scoring.ScoreResult {
-	// Build metrics for scoring
+	// Build metrics for scoring.
 	metrics := scoring.BenchmarkMetrics{
 		TotalRequests:         params.totalCounters.Total,
 		TotalSuccessResponses: params.totalCounters.Success,
@@ -163,33 +163,33 @@ func (s *jsonReporter) calculateScore(params reportParameters) *scoring.ScoreRes
 		},
 	}
 
-	// Calculate and return score
+	// Calculate and return score.
 	score := scoring.CalculateScore(metrics)
 	return &score
 }
 
-// extractIPFromServer extracts IP address from server string
+// extractIPFromServer extracts IP address from server string.
 func extractIPFromServer(server string) string {
-	// Simple extraction - if it's an IP address, return it
-	// If it's a hostname with protocol, try to extract the hostname part
-	// This is a basic implementation that could be enhanced
+	// Simple extraction - if it's an IP address, return it.
+	// If it's a hostname with protocol, try to extract the hostname part.
+	// This is a basic implementation that could be enhanced.
 	if server == "" {
 		return ""
 	}
 
-	// Handle DoH URLs
+	// Handle DoH URLs.
 	if len(server) > 8 && server[:8] == "https://" {
 		return server[8:] // Return everything after https://
 	}
-	// Handle DoT URLs
+	// Handle DoT URLs.
 	if len(server) > 6 && server[:6] == "tls://" {
 		return server[6:] // Return everything after tls://
 	}
-	// Handle DoQ URLs
+	// Handle DoQ URLs.
 	if len(server) > 7 && server[:7] == "quic://" {
 		return server[7:] // Return everything after quic://
 	}
 
-	// For plain DNS (IP:port or just IP), return as is
+	// For plain DNS (IP:port or just IP), return as is.
 	return server
 }
